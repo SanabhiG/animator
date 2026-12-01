@@ -1,6 +1,8 @@
 //// Animator -- an application for program-generated drawings.
 
-import ascii_ray.{type Cloud, type Maze, type Player, type Props, Player, Props}
+import ascii_ray.{
+  type Cloud, type Maze, type NavArcs, type Player, type Props, Player, Props,
+}
 import builtins
 import data.{Library}
 import drawing
@@ -84,6 +86,8 @@ pub type Model {
     shard_glyph: List(Path),
     /// Output of the user's `key` function (empty = default key dots).
     key_glyph: List(Path),
+    /// Smoothed world-space direction angles for the 3D radar rim arcs.
+    nav_arcs: NavArcs,
   )
 }
 
@@ -114,6 +118,7 @@ pub type Msg {
     dt: Float,
     space: Bool,
     sprint: Bool,
+    flashlight: Bool,
   )
   Scan
   ClearPulse
@@ -128,7 +133,7 @@ fn attach_keys(on_key: fn(String) -> Nil) -> Nil
 
 @external(javascript, "./app_keys_ffi.mjs", "attachMouseLook")
 fn attach_mouse_look(
-  on_frame: fn(Float, Bool, Float, Float, Float, Float, Bool, Bool) -> Nil,
+  on_frame: fn(Float, Bool, Float, Float, Float, Float, Bool, Bool, Bool) -> Nil,
   on_stream_end: fn() -> Nil,
 ) -> Nil
 
@@ -210,6 +215,7 @@ pub fn init(_flags: Nil) -> #(Model, Effect(Msg)) {
       total_shards: list.length(props.shards),
       shard_glyph:,
       key_glyph:,
+      nav_arcs: ascii_ray.empty_nav(),
     )
   #(
     model,
@@ -220,8 +226,18 @@ pub fn init(_flags: Nil) -> #(Model, Effect(Msg)) {
       effect.from(fn(dispatch) { attach_keys(fn(k) { dispatch(Key(k)) }) }),
       effect.from(fn(dispatch) {
         attach_mouse_look(
-          fn(dx, scanning, walk, strafe, turn, dt, space, sprint) {
-            dispatch(InputFrame(dx, scanning, walk, strafe, turn, dt, space, sprint))
+          fn(dx, scanning, walk, strafe, turn, dt, space, sprint, flashlight) {
+            dispatch(InputFrame(
+              dx,
+              scanning,
+              walk,
+              strafe,
+              turn,
+              dt,
+              space,
+              sprint,
+              flashlight,
+            ))
           },
           fn() { dispatch(StreamEnd) },
         )
@@ -308,6 +324,7 @@ fn maze_frame(model: Model, reset: Bool) -> #(Model, Effect(Msg)) {
       model.shard_glyph,
       model.key_glyph,
       model.total_shards,
+      model.nav_arcs,
       model.tablet_open && !model.won && !model.lost,
       model.won,
       door_unlocked(model),
@@ -415,6 +432,7 @@ fn fresh_run(model: Model, text: String, maze: Maze, player: Player) -> Model {
     maze:,
     player:,
     scan_points: ascii_ray.empty_cloud(),
+    nav_arcs: ascii_ray.empty_nav(),
     shape_slider: angle_to_slider(player.angle),
     pulse: False,
     won: False,
@@ -557,6 +575,7 @@ fn apply_lidar(model: Model, on: Bool) -> #(Model, Effect(Msg)) {
               next.shard_glyph,
               next.key_glyph,
               next.total_shards,
+              next.nav_arcs,
               next.tablet_open && !next.won && !next.lost,
               next.won,
               door_unlocked(next),
@@ -703,7 +722,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
           }
       }
 
-    InputFrame(dx, scanning, walk, strafe, turning, dt, space, sprint) ->
+    InputFrame(dx, scanning, walk, strafe, turning, dt, space, sprint, flashlight) ->
       case model.ascii_mode {
         False -> #(model, effect.none())
         True -> {
@@ -771,14 +790,25 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
                 }
               }
             True, False -> #(
-              ascii_ray.scan(
-                model.maze,
-                scan_props(model),
-                player,
-                model.scan_points,
-                model.scan_density,
-                ascii_ray.stream_rays,
-              ),
+              case flashlight {
+                True ->
+                  ascii_ray.flashlight(
+                    model.maze,
+                    scan_props(model),
+                    player,
+                    model.scan_points,
+                    ascii_ray.flashlight_rays,
+                  )
+                False ->
+                  ascii_ray.scan(
+                    model.maze,
+                    scan_props(model),
+                    player,
+                    model.scan_points,
+                    model.scan_density,
+                    ascii_ray.stream_rays,
+                  )
+              },
               kept,
             )
             False, _ -> #(model.scan_points, kept)
@@ -836,7 +866,7 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
             True -> eval_props(new_slider, model.source)
             False -> #(model.shard_glyph, model.key_glyph)
           }
-          let next =
+          let next_base =
             Model(
               ..model,
               player:,
@@ -850,12 +880,26 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
               has_key:,
               angel_awake: awake,
             )
+          let nav_arcs = case model.tablet_open && playing {
+            True ->
+              ascii_ray.update_nav(
+                model.nav_arcs,
+                model.maze,
+                player,
+                scan_props(next_base),
+                door_unlocked(next_base),
+                dt,
+              )
+            False -> model.nav_arcs
+          }
+          let next = Model(..next_base, nav_arcs:)
           let changed =
             dx != 0.0
             || walk != 0.0
             || strafe != 0.0
             || turning != 0.0
             || firing
+            || nav_arcs != model.nav_arcs
           // The red edge glow and heartbeat only activate while the angel is
           // actually moving (awake and not frozen by your gaze).
           let #(threat, pan, behind) = case playing && awake, props.angel {
@@ -997,7 +1041,20 @@ fn handle_key(model: Model, k: String) -> #(Model, Effect(Msg)) {
     "m" | "M" ->
       case model.ascii_mode {
         True -> {
-          let next = Model(..model, tablet_open: !model.tablet_open)
+          let opening = !model.tablet_open
+          let nav_arcs = case opening {
+            True ->
+              ascii_ray.update_nav(
+                ascii_ray.empty_nav(),
+                model.maze,
+                model.player,
+                scan_props(model),
+                door_unlocked(model),
+                1.0,
+              )
+            False -> model.nav_arcs
+          }
+          let next = Model(..model, tablet_open: opening, nav_arcs:)
           maze_frame(next, False)
         }
         False -> #(model, effect.none())

@@ -507,13 +507,14 @@ export function attachMouseLook(onFrame, onStreamEnd) {
   let lockAt = 0;
   let pendingDx = 0;
   let mouseHeld = false;
+  let rightHeld = false;
   let spaceHeld = false;
   let shiftHeld = false;
   const movesHeld = new Set();
   let frameScheduled = false;
   let lastTs = 0;
 
-  const scanning = () => mouseHeld || spaceHeld;
+  const scanning = () => mouseHeld || rightHeld || spaceHeld;
   const axes = () => {
     let walk = 0;
     let strafe = 0;
@@ -540,7 +541,7 @@ export function attachMouseLook(onFrame, onStreamEnd) {
       const [walk, strafe, turn] = axes();
       const held = scanning();
       if (dx !== 0 || active() || lidarOn()) {
-        onFrame(dx, held, walk, strafe, turn, dt, spaceHeld, shiftHeld);
+        onFrame(dx, held, walk, strafe, turn, dt, spaceHeld, shiftHeld, rightHeld);
       }
       if (active() || lidarOn()) {
         lastTs = ts;
@@ -554,6 +555,7 @@ export function attachMouseLook(onFrame, onStreamEnd) {
   const release = (which) => {
     const was = scanning();
     if (which === "mouse") mouseHeld = false;
+    else if (which === "right") rightHeld = false;
     else spaceHeld = false;
     if (was && !scanning()) onStreamEnd();
   };
@@ -590,6 +592,7 @@ export function attachMouseLook(onFrame, onStreamEnd) {
     movesHeld.clear();
     shiftHeld = false;
     release("mouse");
+    release("right");
     release("space");
   });
 
@@ -606,23 +609,34 @@ export function attachMouseLook(onFrame, onStreamEnd) {
       }
     });
 
+    document.addEventListener("contextmenu", (e) => {
+      if (document.pointerLockElement === canvas || lidarOn()) {
+        e.preventDefault();
+      }
+    });
+
     document.addEventListener("mousedown", (e) => {
       if (document.pointerLockElement !== canvas) return;
-      if (e.button !== 0) return;
+      if (e.button !== 0 && e.button !== 2) return;
       if (performance.now() - lockAt < 350) return;
       e.preventDefault();
-      mouseHeld = true;
+      if (e.button === 0) mouseHeld = true;
+      else rightHeld = true;
       schedule();
     });
     document.addEventListener("mouseup", (e) => {
       if (e.button === 0) release("mouse");
+      else if (e.button === 2) release("right");
     });
 
     document.addEventListener("pointerlockchange", () => {
       const locked = document.pointerLockElement === canvas;
       canvas.style.cursor = locked ? "none" : "crosshair";
       if (locked) lockAt = performance.now();
-      else release("mouse");
+      else {
+        release("mouse");
+        release("right");
+      }
     });
 
     document.addEventListener("mousemove", (e) => {

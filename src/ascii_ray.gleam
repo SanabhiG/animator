@@ -139,6 +139,13 @@ pub const stream_rays = 28
 pub const burst_rays = 240
 /// Rays per frame, and seconds per top-to-bottom pass, for the standing sweep.
 pub const sweep_rays = 70
+
+/// High-detail rays per frame for the right-click flashlight beam.
+pub const flashlight_rays = 140
+
+const flashlight_range = 4.5
+const flashlight_half_yaw = 0.2
+const flashlight_sigma = 0.085
 pub const sweep_seconds = 1.6
 const max_ray_dist = 24.0
 /// The whole visible frame in radians (~92°): 2 * atan(500 / focal), since the
@@ -238,6 +245,78 @@ pub type Props {
     /// `key` drawing shapes it instead).
     key_dots: Bool,
   )
+}
+
+/// Smoothed world-space direction angles (radians) for the 3D radar phone's
+/// corridor-guided rim arcs so they glide smoothly around corners instead of
+/// snapping 90 degrees at cell boundaries.
+pub type NavArcs {
+  NavArcs(shard: Option(Float), key: Option(Float), exit: Option(Float))
+}
+
+pub fn empty_nav() -> NavArcs {
+  NavArcs(shard: None, key: None, exit: None)
+}
+
+/// Advance the smoothed world-space navigation angles toward the next BFS
+/// corridor waypoint for the closest shard, the key, and (when unlocked) the
+/// exit door.
+pub fn update_nav(
+  nav: NavArcs,
+  maze: Maze,
+  player: Player,
+  props: Props,
+  unlocked: Bool,
+  dt: Float,
+) -> NavArcs {
+  let me = player_cell(player)
+  let nav_dist = distances(maze, me.0, me.1)
+  let alpha = float.min(1.0, dt *. 7.5)
+  let world_angle = fn(wx: Float, wy: Float) -> Float {
+    atan2(wy -. player.y, wx -. player.x)
+  }
+  let target_shard = case nearest_by_path(nav_dist, player, props.shards) {
+    Some(spot) -> {
+      let #(wx, wy) = path_next_step(nav_dist, me, spot)
+      Some(world_angle(wx, wy))
+    }
+    None -> None
+  }
+  let target_key = case props.key {
+    Some(spot) -> {
+      let #(wx, wy) = path_next_step(nav_dist, me, spot)
+      Some(world_angle(wx, wy))
+    }
+    None -> None
+  }
+  let target_exit = case unlocked && props.key == None && props.shards == [] {
+    True ->
+      case exit_waypoint(maze, nav_dist, me) {
+        Some(#(wx, wy)) -> Some(world_angle(wx, wy))
+        None -> None
+      }
+    False -> None
+  }
+  NavArcs(
+    shard: ease_angle(nav.shard, target_shard, alpha),
+    key: ease_angle(nav.key, target_key, alpha),
+    exit: ease_angle(nav.exit, target_exit, alpha),
+  )
+}
+
+fn ease_angle(
+  cur: Option(Float),
+  target: Option(Float),
+  alpha: Float,
+) -> Option(Float) {
+  case cur, target {
+    _, None -> None
+    None, Some(t) -> Some(t)
+    Some(c), Some(t) -> {
+      let diff = atan2(sin(t -. c), cos(t -. c))
+      Some(c +. diff *. alpha)
+    }
+  }
 }
 
 type Maybe(a) {
@@ -761,6 +840,33 @@ pub fn scan(
   |> reveal(maze, props, player, scan_cone(density))
 }
 
+/// Right-click flashlight beam: high detail at a shorter range (`flashlight_range`),
+/// tighter horizontal spread (`flashlight_half_yaw`), full vertical pitch (covers
+/// floor, walls, and ceiling), and full depth shading.
+pub fn flashlight(
+  maze: Maze,
+  props: Props,
+  player: Player,
+  existing: Cloud,
+  rays: Int,
+) -> Cloud {
+  let half_pitch = fov /. 2.0
+  let fresh =
+    range_map(1, rays, fn(_) {
+      let yaw = random_normal() *. flashlight_sigma
+      let pitch = { float.random() *. 2.0 -. 1.0 } *. half_pitch
+      case float.absolute_value(yaw) >. flashlight_half_yaw {
+        True -> []
+        False ->
+          shoot(maze, props, player, player.angle +. yaw, pitch, player.angle)
+          |> list.filter(fn(entry) { { entry.0 }.depth <=. flashlight_range })
+      }
+    })
+    |> list.flatten
+  merge_cloud(existing, fresh, props)
+  |> reveal_range(maze, props, player, flashlight_half_yaw, flashlight_range)
+}
+
 /// Where a ray with the given pitch lands: on the wall (recording its grid cell
 /// so maps reveal that wall), or on the floor/ceiling if it would leave the
 /// wall's height range before reaching it.
@@ -871,11 +977,22 @@ pub fn reveal(
   player: Player,
   cone: Float,
 ) -> Cloud {
+  reveal_range(cloud, maze, props, player, cone, max_ray_dist)
+}
+
+fn reveal_range(
+  cloud: Cloud,
+  maze: Maze,
+  props: Props,
+  player: Player,
+  cone: Float,
+  max_dist: Float,
+) -> Cloud {
   let sighted = fn(spot: #(Float, Float)) -> Bool {
     let dx = spot.0 -. player.x
     let dy = spot.1 -. player.y
     let dist = float.square_root(dx *. dx +. dy *. dy) |> result.unwrap(0.0)
-    case dist <. 0.15 || dist >. max_ray_dist {
+    case dist <. 0.15 || dist >. max_dist {
       True -> False
       False -> {
         let off = atan2(dy, dx) -. player.angle
@@ -1054,6 +1171,7 @@ pub fn render_frame(
   shard_glyph: List(Path),
   key_glyph: List(Path),
   total_shards: Int,
+  nav: NavArcs,
   phone_open: Bool,
   celebrate: Bool,
   unlocked: Bool,
@@ -1106,8 +1224,9 @@ pub fn render_frame(
             }
         }),
         cloud.scanned_cells,
-        list.length(props.shards),
+        props.shards,
         total_shards,
+        nav,
         unlocked,
       )
     False -> []
@@ -1270,10 +1389,12 @@ fn project_phone_hud(
   player: Player,
   props: Props,
   scanned_cells: dict.Dict(#(Int, Int), Nil),
-  remaining_shards: Int,
+  all_shards: List(#(Float, Float)),
   total_shards: Int,
+  nav: NavArcs,
   unlocked: Bool,
 ) -> List(Path) {
+  let remaining_shards = list.length(all_shards)
   let pt = fn(u: Float, v: Float, w: Float) -> Point {
     phone_project(u, v, w)
   }
@@ -1350,6 +1471,45 @@ fn project_phone_hud(
       phone_ring(0.0, radar_v0, radar_r, 28, 175, 82, 255, 1.8),
       phone_ring(0.0, radar_v0, radar_r *. 0.5, 22, 115, 52, 175, 1.1),
     )
+
+  // Dark Deception-style directional arcs on the outer radar rim:
+  // smoothed world-space angles from BFS corridor pathing, converted live to
+  // the phone's facing-relative rim angle so camera turns stay instant while
+  // corridor direction changes glide smoothly.
+  let to_rim = fn(world_ang: Float) -> Float {
+    let rel = world_ang -. player.angle
+    atan2(0.0 -. cos(rel), sin(rel))
+  }
+  let shard_arc = case nav.shard {
+    Some(ang) -> {
+      let a = to_rim(ang)
+      list.append(
+        phone_arc(0.0, radar_v0, radar_r +. 0.032, a, 0.34, 10, 232, 95, 255, 4.2),
+        phone_arc(0.0, radar_v0, radar_r +. 0.058, a, 0.24, 6, 170, 55, 230, 2.0),
+      )
+    }
+    None -> []
+  }
+  let key_arc = case nav.key {
+    Some(ang) -> {
+      let a = to_rim(ang)
+      list.append(
+        phone_arc(0.0, radar_v0, radar_r +. 0.068, a, 0.28, 10, 75, 215, 255, 4.2),
+        phone_arc(0.0, radar_v0, radar_r +. 0.092, a, 0.18, 6, 40, 145, 225, 2.0),
+      )
+    }
+    None -> []
+  }
+  let exit_arc = case nav.exit {
+    Some(ang) -> {
+      let a = to_rim(ang)
+      list.append(
+        phone_arc(0.0, radar_v0, radar_r +. 0.036, a, 0.36, 10, 60, 255, 130, 4.4),
+        phone_arc(0.0, radar_v0, radar_r +. 0.064, a, 0.24, 6, 30, 185, 85, 2.0),
+      )
+    }
+    None -> []
+  }
 
   // Scanned exit door within [-4, 4] cells of player (no walls)
   let pcx = float.truncate(player.x)
@@ -1455,6 +1615,9 @@ fn project_phone_hud(
     screen_fill,
     bezel,
     rings,
+    shard_arc,
+    key_arc,
+    exit_arc,
     walls,
     radar_shards,
     radar_key,
@@ -1506,6 +1669,135 @@ fn phone_ring(
     let p1 = phone_project(cu +. cos(a1) *. radius, cv +. sin(a1) *. radius, 0.0)
     Path(ColorLine(p0, p1, r, g, b), 0.0, 0.0, thickness)
   })
+}
+
+/// Directional arc along the radar rim centered at `center_angle` spanning
+/// `+-half_span` radians, plus a small outward tip at the center (Dark
+/// Deception style).
+fn phone_arc(
+  cu: Float,
+  cv: Float,
+  radius: Float,
+  center_angle: Float,
+  half_span: Float,
+  steps: Int,
+  r: Int,
+  g: Int,
+  b: Int,
+  thickness: Float,
+) -> List(Path) {
+  let start = center_angle -. half_span
+  let step = { 2.0 *. half_span } /. int.to_float(steps)
+  let segs =
+    range_map(0, steps - 1, fn(i) {
+      let a0 = start +. int.to_float(i) *. step
+      let a1 = start +. int.to_float(i + 1) *. step
+      let p0 = phone_project(cu +. cos(a0) *. radius, cv +. sin(a0) *. radius, 0.0)
+      let p1 = phone_project(cu +. cos(a1) *. radius, cv +. sin(a1) *. radius, 0.0)
+      Path(ColorLine(p0, p1, r, g, b), 0.0, 0.0, thickness)
+    })
+  let tip_base =
+    phone_project(
+      cu +. cos(center_angle) *. radius,
+      cv +. sin(center_angle) *. radius,
+      0.0,
+    )
+  let tip_out =
+    phone_project(
+      cu +. cos(center_angle) *. { radius +. 0.045 },
+      cv +. sin(center_angle) *. { radius +. 0.045 },
+      0.0,
+    )
+  [Path(ColorLine(tip_base, tip_out, r, g, b), 0.0, 0.0, thickness), ..segs]
+}
+
+/// Closest point by walking distance (BFS steps), breaking ties by Euclidean
+/// distance.
+fn nearest_by_path(
+  dist: dict.Dict(#(Int, Int), Int),
+  player: Player,
+  points: List(#(Float, Float)),
+) -> Option(#(Float, Float)) {
+  list.fold(points, #(None, 999_999, 1.0e18), fn(acc, pt) {
+    let #(_, best_steps, best_d2) = acc
+    let steps = dict.get(dist, cell_of(pt)) |> result.unwrap(999_999)
+    let dx = pt.0 -. player.x
+    let dy = pt.1 -. player.y
+    let d2 = dx *. dx +. dy *. dy
+    case steps < best_steps || { steps == best_steps && d2 <. best_d2 } {
+      True -> #(Some(pt), steps, d2)
+      False -> acc
+    }
+  }).0
+}
+
+/// First corridor waypoint along the shortest walkable path from `me` to
+/// `target`, using BFS distances rooted at `me`.
+fn path_next_step(
+  dist: dict.Dict(#(Int, Int), Int),
+  me: #(Int, Int),
+  target: #(Float, Float),
+) -> #(Float, Float) {
+  let goal = cell_of(target)
+  case goal == me {
+    True -> target
+    False ->
+      case dict.get(dist, goal) {
+        Ok(steps) if steps > 0 -> center(backtrack_step(dist, goal, steps))
+        _ -> target
+      }
+  }
+}
+
+fn backtrack_step(
+  dist: dict.Dict(#(Int, Int), Int),
+  cur: #(Int, Int),
+  steps: Int,
+) -> #(Int, Int) {
+  case steps <= 1 {
+    True -> cur
+    False ->
+      case lowest_neighbor(dist, cur, steps) {
+        Ok(prev) -> backtrack_step(dist, prev, steps - 1)
+        Error(_) -> cur
+      }
+  }
+}
+
+/// Next corridor waypoint leading to the nearest exit door cell (`E`).
+/// Because `E` is solid in `distances`, we route to its closest reachable
+/// walkable neighbor, then straight into `E` once standing next to it.
+fn exit_waypoint(
+  maze: Maze,
+  dist: dict.Dict(#(Int, Int), Int),
+  me: #(Int, Int),
+) -> Option(#(Float, Float)) {
+  let best =
+    range_map(0, maze.rows - 1, fn(row) {
+      range_map(0, maze.cols - 1, fn(col) { #(col, row) })
+    })
+    |> list.flatten
+    |> list.fold(#(None, 999_999), fn(acc, cell) {
+      case is_exit_cell(maze, cell.0, cell.1) {
+        False -> acc
+        True ->
+          list.fold(neighbors(cell), acc, fn(inner, nb) {
+            let #(_, best_steps) = inner
+            case dict.get(dist, nb) {
+              Ok(steps) if steps < best_steps -> #(Some(#(cell, nb)), steps)
+              _ -> inner
+            }
+          })
+      }
+    })
+  case best.0 {
+    None -> None
+    Some(#(exit_cell, adj_cell)) ->
+      case adj_cell == me {
+        True -> Some(center(exit_cell))
+        False -> Some(path_next_step(dist, me, center(adj_cell)))
+      }
+  }
 }
 
 /// Visible dots only (in front, on screen, not hidden behind a nearer wall),
