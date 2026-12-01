@@ -127,12 +127,17 @@ function render() {
   const h = canvas.height;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  // Draw functions work in a 0..1000 world centred on the origin: scale it to
-  // fill the canvas and translate (0, 0) to the middle, so positive coordinates
-  // run toward the bottom-right corner.
-  ctx.setTransform(w / 1000, 0, 0, h / 1000, w / 2, h / 2);
+  // Draw functions work in a 1000-unit world centred on the origin. Using a
+  // uniform scale keeps shapes unstretched on both square and widescreen
+  // canvases (when lidar mode fills the full viewport).
+  const s = Math.min(w, h) / 1000;
+  ctx.setTransform(s, 0, 0, s, w / 2, h / 2);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
+  // Consecutive complete paths with the same color and width share one stroke:
+  // the strokes are opaque, so the image is identical but there are far fewer
+  // canvas calls when a drawing has thousands of small paths.
+  let batch = null;
   for (const p of drawing.paths) {
     // Each path is revealed by a parameter u ∈ [0, 1] that advances at a steady
     // rate. A path is complete once u reaches 1.
@@ -141,10 +146,29 @@ function render() {
     // does, so it can't tell "not yet" from "just begun". Gate on the start
     // time instead, so a just-begun path is shown at rest at u = 0
     // rather than staying hidden until the clock advances.
-    if (clock >= p.start) {
+    if (clock < p.start) continue;
+    if (u >= 1 && p.pts.length >= 4) {
+      if (!batch || batch.color !== p.color || batch.thickness !== p.thickness) {
+        if (batch) strokeBatch(batch);
+        batch = { color: p.color, thickness: p.thickness };
+        ctx.beginPath();
+      }
+      const pts = p.pts;
+      ctx.moveTo(pts[0], pts[1]);
+      for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+    } else {
+      if (batch) strokeBatch(batch);
+      batch = null;
       drawUpToU(p, u);
     }
   }
+  if (batch) strokeBatch(batch);
+}
+
+function strokeBatch(batch) {
+  ctx.lineWidth = batch.thickness;
+  ctx.strokeStyle = batch.color;
+  ctx.stroke();
 }
 
 // How much of a path is revealed now: its parameter u ∈ [0, 1], advancing

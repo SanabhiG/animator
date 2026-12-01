@@ -20,7 +20,17 @@ pub fn try_draw(
   shape_slider: Int,
   global: GlobalFrame,
 ) -> Result(List(Path), EvalError) {
-  case evaluator.run("draw", [VInt(shape_slider)], global) {
+  try_draw_named("draw", shape_slider, global)
+}
+
+/// Like `try_draw`, but calls any user function of one Int that returns a
+/// `List(Path)` (the lidar maze uses `shard` and `key` to shape its props).
+pub fn try_draw_named(
+  name: String,
+  shape_slider: Int,
+  global: GlobalFrame,
+) -> Result(List(Path), EvalError) {
+  case evaluator.run(name, [VInt(shape_slider)], global) {
     Ok(VList(items)) ->
       // The step allowance bounds what evaluation can build, but the
       // renderer redraws every path each frame, so a finished drawing is
@@ -29,7 +39,7 @@ pub fn try_draw(
         True -> Error(PathLimit)
         False -> list.try_map(items, to_path)
       }
-    Ok(_) -> Error(BadDrawing("return value of draw is not a list"))
+    Ok(_) -> Error(BadDrawing("return value of " <> name <> " is not a list"))
     Error(err) -> Error(err)
   }
 }

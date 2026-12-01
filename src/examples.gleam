@@ -115,6 +115,58 @@ fn orbits(n: Int, radius: Int, i: Int) -> List(Path) {
   }
 }
 ",
+  ),
+  #(
+    "purple_shard",
+    "fn draw(shape_slider: Int) -> List(Path) {
+  let w = 130 + shape_slider / 2
+  let h = 260
+  let top = Point(0, 0 - h)
+  let bot = Point(0, h)
+  let left = Point(0 - w, 0)
+  let right = Point(w, 0)
+  [
+    Path(ColorLine(top, right, 200, 95, 255), 0, 8, 3),
+    Path(ColorLine(right, bot, 200, 95, 255), 4, 12, 3),
+    Path(ColorLine(bot, left, 200, 95, 255), 8, 16, 3),
+    Path(ColorLine(left, top, 200, 95, 255), 12, 20, 3),
+    Path(ColorLine(top, bot, 130, 48, 210), 14, 24, 2),
+    Path(ColorLine(left, right, 130, 48, 210), 14, 24, 2),
+  ]
+}
+",
+  ),
+  #(
+    "maze_props",
+    "fn draw(shape_slider: Int) -> List(Path) {
+  shard(shape_slider)
+}
+
+fn shard(shape_slider: Int) -> List(Path) {
+  let w = 130 + shape_slider / 2
+  let top = Point(0, -260)
+  let bot = Point(0, 260)
+  let left = Point(0 - w, 0)
+  let right = Point(w, 0)
+  [
+    Path(ColorLine(top, right, 200, 95, 255), 0, 8, 3),
+    Path(ColorLine(right, bot, 200, 95, 255), 4, 12, 3),
+    Path(ColorLine(bot, left, 200, 95, 255), 8, 16, 3),
+    Path(ColorLine(left, top, 200, 95, 255), 12, 20, 3),
+    Path(ColorLine(top, bot, 130, 48, 210), 14, 24, 2),
+    Path(ColorLine(left, right, 130, 48, 210), 14, 24, 2),
+  ]
+}
+
+fn key(shape_slider: Int) -> List(Path) {
+  [
+    Path(ColorCircle(Point(0, -150), 90, 90, 200, 255), 0, 10, 3),
+    Path(ColorLine(Point(0, -60), Point(0, 260), 90, 200, 255), 6, 16, 3),
+    Path(ColorLine(Point(0, 180), Point(110, 180), 90, 200, 255), 12, 20, 3),
+    Path(ColorLine(Point(0, 250), Point(80, 250), 90, 200, 255), 16, 24, 3),
+  ]
+}
+",
   )
 
 ]

@@ -1,8 +1,78 @@
 Lidar Maze Explorer
 
-An explorable ASCII maze revealed by lidar scan lines. Mazes use '.' floor,
-'|' / '_' walls, and 'E' for a green exit. Toggle lidar mode, then WASD to move,
-click the canvas for mouse-look, and click/Space to spray. Each ray paints a
-vertical depth-colored line (cyan near → blue far; exits green). Scans accumulate
-into permanent memory (localStorage) so rescanning densifies the view. Normal
-Gleam draw mode is unchanged.
+This extension adds a first-person, Scanner Sombre-inspired lidar maze explorer
+built on top of the animator's canvas renderer, along with new Shape variants
+(ColorLine, Circle, and ColorCircle) that preserve Point, Line, and Path.
+
+Users can toggle Lidar mode to explore an editable ASCII maze (the default is a
+10 by 10 cell maze) where '.' is open
+floor, '|' and '_' are walls, and 'E' is the exit. Maze validation requires at
+least one 'E' placed on the outer border of the map, and custom maps persist in
+localStorage. Inside lidar mode, movement is strafing-style (not tank
+controls): W/S walk forward and back, A/D strafe left and right, Shift sprints, and diagonals
+are normalized (frame-rate independent, sliding along walls). Clicking the canvas
+enables pointer-lock mouse-look, and the arrow keys or Q/E turn without a mouse.
+
+Holding the mouse button or Space streams lidar points every frame. While moving
+or looking, each ray's yaw offset from the crosshair is normally distributed and
+its pitch is uniform over the whole view, so the roof and floor are scanned as
+often as the walls, and the Density slider sets the sideways spread, from a wide
+spray at low density to a tight beam at high density. Holding Space while
+standing still instead runs a dense sweep: a line of rays spanning the whole
+field of view (about 92 degrees) that makes a single pass (one sweep per Space
+press; release and press again to repeat) from the top of the view to the
+bottom. Rays are cast with an exact grid
+DDA and land on walls, floor, or ceiling. Points are projected in perspective as
+dots in cream and white that shrink, fade almost to black, and cool toward blue with distance, with a trace of red, cyan,
+magenta, blue, and yellow grain for a VHS/static feel. Points accumulate in
+memory for the session (up to 750,000, oldest dropped first) so the dark maze
+fills in over time; refreshing the page starts again from zero dots, and Reset
+clears them and returns the player to the spawn point.
+
+The exit door starts locked and shows up purple on scans; it blocks walking until
+you find the blue key and collect all purple shards. The 3D radar phone never draws walls: it shows only you, the scanned door, and the shards and key you have scanned
+(while the side ASCII map always stays visible). Both live in the ASCII map: K marks the key and A the
+weeping angel (with neither, they are placed automatically along the longest
+route from the spawn). The angel's body is itself ASCII art, a silhouette mask
+of # characters traced from a statue photo. The angel and key are invisible: you only learn where they are from the
+points a scan leaves (blue key, red angel), drawn as larger dots, with an aura of cleared wall dots
+behind and around the angel: all dots at its core are removed, and fewer and fewer
+are removed with distance, so the wall fades back in gradually. The key stops
+being scanned or drawn once you pick it up. The angel is frozen stone while it is
+inside your view with a clear line of sight. Once it is awake and moving (unobserved), a heartbeat sounds that gets faster and louder as it closes in,
+panned left or right toward the angel and muffled when it is behind you
+(silent beyond 9 cells). A red glow creeps in at the screen edge on the angel's side
+(or all round when it is behind you), getting stronger and pulsing faster as it nears, since the angel is invisible. The angel sleeps until you take the key; while searching for the key an unsettling
+dark ambient drone plays, and once you grab the key it shifts into heavy booming suspense bass impacts and loud crashing horror cymbals. After you take the key, the angel hunts you along the
+shortest path, but only moves once you turn away from it, and
+getting within 2 cells of it unobserved (with a clear line) ends the run: the view snaps to face it and the whole
+screen fills with a red-dot version of the angel, then the run restarts. Scans stick, so old
+red stays where the angel was last scanned, even after it moves, until a scan
+lands on it again and replaces the trace.
+
+Reaching the unlocked exit is a win: movement and scanning lock, a full 360 degree reveal
+maps the whole area and spreads outward from the player as a green shockwave with
+gold and white sparkles, a rising chime plays, and an ESCAPED overlay shows the
+run time and number of points mapped, with a Play again button.
+
+Rendering stays fast by hiding points behind walls with a per-column depth
+buffer, and by batching same-colored dots into single canvas strokes. Glowing
+purple crystal shards are scattered Pac-Man style through the corridors and
+chime as you collect them. Their shapes are designated by Gleam functions you
+write in the code editor on the left, evaluated by the interpreter: `fn shard(
+shape_slider: Int) -> List(Path)` shapes every purple shard (falling back to
+`draw` when it is not defined) and `fn key(shape_slider: Int) -> List(Path)`
+shapes the key (see the `maze_props` example); `shape_slider` tracks your facing
+angle. Shards and the key are invisible until a scan actually lands on them;
+once scanned they stay drawn at their spot as your Gleam shapes in 3D, and the
+phone shows only scanned ones. The angel closes in at 4 cells per second (over
+three times its old pace), faster than you walk.
+Pressing M raises a 3D-projected handheld radar phone drawn directly on the
+canvas with `ColorLine` and `ColorCircle` paths (Dark Deception style) that
+displays only a small local area around you, rotated to your facing direction,
+with scanned shards, the key, the exit door, and a shard progress
+bar (the weeping angel stays hidden from the radar). A live
+HUD, canvas badge, and a single live map (the player as a gold '@', the angel as a
+red 'A', and the key as a blue 'K' until it is picked up) show positions and the player's array[row][col]
+coordinates and facing direction. Standard Gleam drawing mode, sliders, editor,
+and saved library continue to work unchanged.
