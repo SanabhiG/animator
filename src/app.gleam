@@ -520,14 +520,21 @@ fn apply_lidar(model: Model, on: Bool) -> #(Model, Effect(Msg)) {
   case on == model.ascii_mode {
     True -> #(model, effect.none())
     False -> {
+      let next_slider = case on {
+        True -> angle_to_slider(model.player.angle)
+        False -> model.shape_slider
+      }
+      let #(shard_glyph, key_glyph) = case on {
+        True -> eval_props(next_slider, model.source)
+        False -> #(model.shard_glyph, model.key_glyph)
+      }
       let next =
         Model(
           ..model,
           ascii_mode: on,
-          shape_slider: case on {
-            True -> angle_to_slider(model.player.angle)
-            False -> model.shape_slider
-          },
+          shape_slider: next_slider,
+          shard_glyph:,
+          key_glyph:,
           error: "",
           pulse: False,
           started_ms: case on && model.started_ms == 0 {
@@ -944,15 +951,23 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
         }
       }
 
-    PauseAnim -> #(
-      Model(..model, speed: 0.0),
-      effect.from(fn(_) { render.set_speed(0.0) }),
-    )
+    PauseAnim ->
+      case model.ascii_mode {
+        True -> apply_lidar(model, False)
+        False -> #(
+          Model(..model, speed: 0.0),
+          effect.from(fn(_) { render.set_speed(0.0) }),
+        )
+      }
 
-    PlayAnim -> #(
-      Model(..model, speed: 1.0),
-      effect.from(fn(_) { render.set_speed(1.0) }),
-    )
+    PlayAnim ->
+      case model.ascii_mode {
+        False -> apply_lidar(model, True)
+        True -> #(
+          Model(..model, speed: 1.0),
+          effect.from(fn(_) { render.set_speed(1.0) }),
+        )
+      }
   }
 }
 
@@ -1021,179 +1036,9 @@ pub fn view(model: Model) -> Element(Msg) {
     [
     html.div([attr.class("code-col")], [
       editor.view_panel(ToggleCode),
-      view_ascii_panel(model),
     ]),
     view_anim(model),
   ])
-}
-
-fn view_ascii_panel(model: Model) -> Element(Msg) {
-  let mode_label = case model.ascii_mode {
-    True -> "Lidar maze: ON"
-    False -> "Lidar maze: OFF"
-  }
-  let #(rows, cols) = ascii_ray.maze_dims(model.maze)
-  let dim = int.to_string(rows) <> " × " <> int.to_string(cols) <> " maze"
-  html.div([attr.class("ascii-panel")], [
-    html.div([attr.class("ascii-header")], [
-      html.button(
-        [
-          attr.class(case model.ascii_mode {
-            True -> "icon-btn ascii-toggle on"
-            False -> "icon-btn ascii-toggle"
-          }),
-          attr.attribute("title", "Toggle explorable lidar maze"),
-          attr.attribute("data-action", "lidar-toggle"),
-        ],
-        [html.text(mode_label)],
-      ),
-      html.span([attr.class("ascii-dim")], [html.text(dim)]),
-    ]),
-    view_player_hud(model),
-    html.p([attr.class("ascii-hint")], [
-      html.text(
-        "Walls are #, | or _; E (outer edge) is the door. Density = spray shape (low wide, high tight beam). @ is you, red A is the angel, blue K is the key until you pick it up (live map; press L to edit the map). L · W/S walk · A/D strafe · Shift sprint · M 3D radar phone · mouse (click canvas) or arrows/Q/E to look · hold click/Space to stream. K = blue key, A = weeping angel (it moves only when you are not looking toward it); the purple E door needs the key and all purple shards.",
-      ),
-    ]),
-    html.div([attr.class("ascii-actions")], [
-      html.button(
-        [
-          attr.class("icon-btn scan-btn"),
-          attr.attribute("title", "Lidar scan"),
-          attr.attribute("data-action", "lidar-scan"),
-        ],
-        [html.text("Scan")],
-      ),
-    ]),
-    case model.ascii_mode {
-      True ->
-        html.pre([attr.class(map_class(model)), attr.attribute("aria-label", "Live maze with player")], [
-          view_map_text(ascii_ray.map_with_actors(
-            model.ascii_text,
-            model.player,
-            model.props.angel,
-            // The key stays on the map until the player picks it up.
-            case model.has_key {
-              True -> None
-              False -> model.props.key
-            },
-            model.scan_points,
-          )),
-        ])
-      False -> element.none()
-    },
-    case model.ascii_mode {
-      True -> element.none()
-      False ->
-    html.textarea(
-      [
-        attr.class(case big_map(model) {
-          True -> "ascii-input big"
-          False -> "ascii-input"
-        }),
-        attr.attribute("spellcheck", "false"),
-        // A big map gets a box tall enough to show every row.
-        attr.rows(case big_map(model) {
-          True -> model.maze.rows + 1
-          False -> 8
-        }),
-        event.on_input(SetAscii),
-      ],
-      model.ascii_text,
-    )
-    },
-  ])
-}
-
-/// The live map as text. The player's `@`, the angel's `A` and the key's `K`
-/// each get their own bright span so they stay easy to spot at any font size.
-fn view_map_text(stamped: String) -> Element(Msg) {
-  view_marked(stamped, "@", "ascii-player", fn(rest) {
-    view_marked(rest, "A", "ascii-angel", fn(rest2) {
-      view_marked(rest2, "K", "ascii-key", html.text)
-    })
-  })
-}
-
-/// Split `text` once at `mark`, wrap the mark in a span with `class`, and hand
-/// the text on either side to `next` for the remaining markers.
-fn view_marked(
-  text: String,
-  mark: String,
-  class: String,
-  next: fn(String) -> Element(Msg),
-) -> Element(Msg) {
-  case string.split_once(text, mark) {
-    Ok(#(before, after)) ->
-      element.fragment([
-        next(before),
-        html.span([attr.class(class)], [html.text(mark)]),
-        next(after),
-      ])
-    Error(_) -> next(text)
-  }
-}
-
-/// Big mazes get a compact font with square cells so they stay readable.
-fn big_map(model: Model) -> Bool {
-  model.maze.rows > 20
-}
-
-fn map_class(model: Model) -> String {
-  case big_map(model) {
-    True -> "ascii-map big"
-    False -> "ascii-map"
-  }
-}
-
-fn view_player_hud(model: Model) -> Element(Msg) {
-  let #(col, row) = ascii_ray.player_cell(model.player)
-  let ch = ascii_ray.cell_char(model.maze, col, row)
-  let face = ascii_ray.facing_arrow(model.player.angle)
-  let won = ascii_ray.at_exit(model.maze, model.player)
-  let label = case won {
-    True ->
-      "ESCAPED · array["
-      <> int.to_string(row)
-      <> "]["
-      <> int.to_string(col)
-      <> "] = 'E'"
-    False ->
-      "array["
-      <> int.to_string(row)
-      <> "]["
-      <> int.to_string(col)
-      <> "] = '"
-      <> ch
-      <> "'  "
-      <> face
-      <> "  ("
-      <> float_str(model.player.x)
-      <> ", "
-      <> float_str(model.player.y)
-      <> ")"
-  }
-  html.div(
-    [
-      attr.class(case model.ascii_mode {
-        True ->
-          case won {
-            True -> "ascii-hud on win"
-            False -> "ascii-hud on"
-          }
-        False -> "ascii-hud"
-      }),
-      attr.attribute("title", "Your cell in maze[row][col]"),
-    ],
-    [html.text(label)],
-  )
-}
-
-fn float_str(x: Float) -> String {
-  let n = float.truncate(x *. 10.0)
-  let whole = n / 10
-  let frac = int.absolute_value(n % 10)
-  int.to_string(whole) <> "." <> int.to_string(frac)
 }
 
 fn view_anim(model: Model) -> Element(Msg) {
@@ -1359,7 +1204,7 @@ fn view_controls(model: Model) -> Element(Msg) {
       html.button(
         [
           attr.class("icon-btn"),
-          attr.attribute("title", "Play"),
+          attr.attribute("title", "Play / Start Lidar Maze"),
           event.on_click(PlayAnim),
         ],
         [html.text("▶")],
@@ -1367,7 +1212,7 @@ fn view_controls(model: Model) -> Element(Msg) {
       html.button(
         [
           attr.class("icon-btn"),
-          attr.attribute("title", "Pause"),
+          attr.attribute("title", "Pause / Exit Lidar Maze"),
           event.on_click(PauseAnim),
         ],
         [html.text("❚❚")],

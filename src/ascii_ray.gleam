@@ -1106,6 +1106,7 @@ pub fn render_frame(
             }
         }),
         cloud.scanned_cells,
+        list.length(props.shards),
         total_shards,
         unlocked,
       )
@@ -1269,6 +1270,7 @@ fn project_phone_hud(
   player: Player,
   props: Props,
   scanned_cells: dict.Dict(#(Int, Int), Nil),
+  remaining_shards: Int,
   total_shards: Int,
   unlocked: Bool,
 ) -> List(Path) {
@@ -1433,16 +1435,19 @@ fn project_phone_hud(
   ]
 
   // Shard progress bar along the bottom of the phone screen
-  let collected = total_shards - list.length(props.shards)
+  let collected = int.max(0, total_shards - remaining_shards)
   let frac = case total_shards > 0 {
-    True -> int.to_float(collected) /. int.to_float(total_shards)
+    True -> float.min(1.0, int.to_float(collected) /. int.to_float(total_shards))
     False -> 0.0
   }
   let bar_end = -0.72 +. 1.44 *. frac
-  let progress_bar = [
-    seg(-0.72, 0.86, 0.0, 0.72, 0.86, 0.0, 48, 24, 72, 4.0),
-    seg(-0.72, 0.86, 0.0, bar_end, 0.86, 0.0, 195, 88, 255, 4.0),
-  ]
+  let progress_bar = case collected > 0 {
+    True -> [
+      seg(-0.72, 0.86, 0.0, 0.72, 0.86, 0.0, 48, 24, 72, 4.0),
+      seg(-0.72, 0.86, 0.0, bar_end, 0.86, 0.0, 195, 88, 255, 4.0),
+    ]
+    False -> [seg(-0.72, 0.86, 0.0, 0.72, 0.86, 0.0, 48, 24, 72, 4.0)]
+  }
 
   list.flatten([
     chassis_back,

@@ -4,7 +4,7 @@ This extension adds a first-person, Scanner Sombre-inspired lidar maze explorer
 built on top of the animator's canvas renderer, along with new Shape variants
 (ColorLine, Circle, and ColorCircle) that preserve Point, Line, and Path.
 
-Users can toggle Lidar mode to explore an editable ASCII maze (the default is a
+Users press L to toggle Lidar mode and explore an ASCII maze (the default is a
 10 by 10 cell maze) where '.' is open
 floor, '|' and '_' are walls, and 'E' is the exit. Maze validation requires at
 least one 'E' placed on the outer border of the map, and custom maps persist in
@@ -31,7 +31,7 @@ clears them and returns the player to the spawn point.
 
 The exit door starts locked and shows up purple on scans; it blocks walking until
 you find the blue key and collect all purple shards. The 3D radar phone never draws walls: it shows only you, the scanned door, and the shards and key you have scanned
-(while the side ASCII map always stays visible). Both live in the ASCII map: K marks the key and A the
+The maze is defined by an ASCII map in which K marks the key and A the
 weeping angel (with neither, they are placed automatically along the longest
 route from the spawn). The angel's body is itself ASCII art, a silhouette mask
 of # characters traced from a statue photo. The angel and key are invisible: you only learn where they are from the
@@ -71,8 +71,7 @@ Pressing M raises a 3D-projected handheld radar phone drawn directly on the
 canvas with `ColorLine` and `ColorCircle` paths (Dark Deception style) that
 displays only a small local area around you, rotated to your facing direction,
 with scanned shards, the key, the exit door, and a shard progress
-bar (the weeping angel stays hidden from the radar). A live
-HUD, canvas badge, and a single live map (the player as a gold '@', the angel as a
-red 'A', and the key as a blue 'K' until it is picked up) show positions and the player's array[row][col]
-coordinates and facing direction. Standard Gleam drawing mode, sliders, editor,
+bar (the weeping angel stays hidden from the radar). The page shows no
+side panel or on-screen text for the maze; everything is in the canvas and the
+sound. Standard Gleam drawing mode, sliders, editor,
 and saved library continue to work unchanged.
