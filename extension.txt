@@ -45,7 +45,7 @@ panned left or right toward the angel and muffled when it is behind you
 (or all round when it is behind you), getting stronger and pulsing faster as it nears, since the angel is invisible. The angel sleeps until you take the key; while searching for the key an unsettling
 dark ambient drone plays, and once you grab the key it shifts into heavy booming suspense bass impacts and loud crashing horror cymbals. After you take the key, the angel hunts you along the
 shortest path, but only moves once you turn away from it, and
-getting within 2 cells of it unobserved (with a clear line) ends the run: the view snaps to face it and the whole
+getting within 4 cells of it unobserved (with a clear line) ends the run: a synthesized jumpscare horror sting plays, the view snaps to face it, and the whole
 screen fills with a red-dot version of the angel, then the run restarts. Scans stick, so old
 red stays where the angel was last scanned, even after it moves, until a scan
 lands on it again and replaces the trace.
@@ -65,8 +65,7 @@ shape_slider: Int) -> List(Path)` shapes every purple shard (falling back to
 shapes the key (see the `maze_props` example); `shape_slider` tracks your facing
 angle. Shards and the key are invisible until a scan actually lands on them;
 once scanned they stay drawn at their spot as your Gleam shapes in 3D, and the
-phone shows only scanned ones. The angel closes in at 4 cells per second (over
-three times its old pace), faster than you walk.
+phone shows only scanned ones. The angel closes in at 3.4 cells per second (85% of 4.0), faster than you walk.
 Pressing M raises a 3D-projected handheld radar phone drawn directly on the
 canvas with `ColorLine` and `ColorCircle` paths (Dark Deception style) that
 displays only a small local area around you, rotated to your facing direction,

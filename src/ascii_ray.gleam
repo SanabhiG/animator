@@ -2275,12 +2275,12 @@ fn crosshair() -> List(Path) {
 
 // ── World: key, angel, door ───────────────────────────────────────────────────
 
-/// Angel speed in cells per second (the player walks at 2.2).
-const angel_speed = 4.0
+/// Angel speed in cells per second (85% of 4.0; the player walks at 2.2).
+const angel_speed = 3.4
 
 /// The angel strikes from this far away (in cells), as long as nothing blocks
 /// the way and you aren't looking at it.
-const angel_catch_radius = 2.0
+const angel_catch_radius = 4.0
 
 /// Steps from (`sx`, `sy`) to every walkable cell (breadth-first). The exit is
 /// not walkable here, so nothing but the player ever stands on it.

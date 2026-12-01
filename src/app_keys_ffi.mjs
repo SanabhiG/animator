@@ -354,8 +354,9 @@ function heartbeatBeat() {
   setTimeout(heartbeatBeat, gap);
 }
 
-// Low descending sting when the weeping angel catches you; also releases pointer
-// lock so "Try again" can be clicked.
+// Jumpscare horror sting when the weeping angel catches you (sub-bass slam +
+// FM-modulated dissonant shriek + distorted bandpass roar); also releases
+// pointer lock so buttons can be clicked.
 export function playLose() {
   try {
     document.exitPointerLock?.();
@@ -365,18 +366,87 @@ export function playLose() {
     if (!Ctx) return;
     const ctx = new Ctx();
     const t = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(220, t);
-    osc.frequency.exponentialRampToValueAtTime(40, t + 0.9);
-    gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.exponentialRampToValueAtTime(0.22, t + 0.03);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 1.0);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start(t);
-    osc.stop(t + 1.1);
-    setTimeout(() => ctx.close?.(), 1800);
+    const dur = 0.85;
+
+    // Master soft-clipping distortion bus at comfortable jumpscare level.
+    const shaper = ctx.createWaveShaper();
+    const curve = new Float32Array(256);
+    for (let i = 0; i < 256; i++) {
+      const x = (i * 2) / 255 - 1;
+      curve[i] = Math.tanh(x * 2.2);
+    }
+    shaper.curve = curve;
+
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.0001, t);
+    master.gain.exponentialRampToValueAtTime(0.28, t + 0.005);
+    master.gain.exponentialRampToValueAtTime(0.18, t + 0.35);
+    master.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    shaper.connect(master).connect(ctx.destination);
+
+    // 1. Sub-bass slam (120 Hz -> 24 Hz).
+    const slam = ctx.createOscillator();
+    const slamGain = ctx.createGain();
+    slam.type = "sine";
+    slam.frequency.setValueAtTime(120, t);
+    slam.frequency.exponentialRampToValueAtTime(24, t + 0.35);
+    slamGain.gain.setValueAtTime(0.95, t);
+    slamGain.gain.exponentialRampToValueAtTime(0.001, t + 0.75);
+    slam.connect(slamGain).connect(shaper);
+    slam.start(t);
+    slam.stop(t + dur);
+
+    // 2. FM-modulated dissonant metallic horror shriek cluster.
+    const fmOsc = ctx.createOscillator();
+    const fmGain = ctx.createGain();
+    fmOsc.type = "sine";
+    fmOsc.frequency.setValueAtTime(37, t);
+    fmGain.gain.setValueAtTime(48, t);
+    fmOsc.connect(fmGain);
+    fmOsc.start(t);
+    fmOsc.stop(t + dur);
+
+    for (const [f, a] of [
+      [311.1, 0.16],
+      [440.0, 0.14],
+      [622.3, 0.2],
+      [659.3, 0.2],
+      [1174.7, 0.16],
+      [1760.0, 0.12],
+    ]) {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = "sawtooth";
+      o.frequency.setValueAtTime(f, t);
+      fmGain.connect(o.frequency);
+      g.gain.setValueAtTime(a, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      o.connect(g).connect(shaper);
+      o.start(t);
+      o.stop(t + dur);
+    }
+
+    // 3. Harsh bandpass-filtered static/roar burst.
+    const noiseLen = Math.floor(ctx.sampleRate * dur);
+    const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < noiseLen; i++) data[i] = Math.random() * 2 - 1;
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuf;
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.setValueAtTime(450, t);
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(5500, t);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.55, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    noise.connect(hp).connect(lp).connect(ng).connect(shaper);
+    noise.start(t);
+    noise.stop(t + dur);
+
+    setTimeout(() => ctx.close?.(), 1500);
   } catch (_) {}
 }
 
